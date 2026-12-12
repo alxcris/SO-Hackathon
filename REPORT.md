@@ -226,3 +226,22 @@ python3 plot_results.py
 | **SHM** | ![IO SHM Time](results/io-intensive-shm-consumer_timp.png) | ![IO SHM Hist](results/io-intensive-shm-consumer_hist.png) |
 | **UNIX Socket** | ![IO UNIX Time](results/io-intensive-unix-consumer_timp.png) | ![IO UNIX Hist](results/io-intensive-unix-consumer_hist.png) |
 | **Network Socket** | ![IO Net Time](results/io-intensive-net-consumer_timp.png) | ![IO Net Hist](results/io-intensive-net-consumer_hist.png) |
+
+## LLM Usage & Thought Process
+
+We designed and wrote the core eBPF observer, the CLI extensions, the plotting script, and ran all the benchmark measurements ourselves. We used two LLMs (Gemini and Claude) strictly as helpers—mostly to review code we had already written, debug weird environment issues, and explain specific kernel/library details.
+
+### How the LLMs were used
+
+* **Git workflow:** Helped fix a branch conflict when pulling a teammate's changes from `origin/main` into our feature branch (`git stash`, `git pull`, setting upstream).
+* **eBPF code review:** We wrote TODO 1, TODO 2, and TODO 5 first, then asked for a review. It helped us spot an inverted `is_target()` check and a variable name mismatch (`stats` vs. `st`). It also explained why `syscall_start` has to be keyed by the full `pid_tgid` (so threads don't overwrite each other) and why `on_thread_exit` must delete stale entries when threads exit mid-syscall.
+* **Documentation & BPF helpers:** Pointed us to `libbpf` and `man 7 bpf-helpers`, clarifying details like `BPF_ANY` and map size limits.
+* **Debugging zero outputs:** When the observer initially printed only zeros, we pasted our code and outputs to troubleshoot step by step (verifying tracepoints, checking `run_cnt` in `bpftool prog show`, and using `bpf_printk`). On native Ubuntu, Claude's first guess was wrong (claiming `0` was expected because of `sleep`), and we found the real issue after testing with `yes`. On WSL2, Gemini helped us identify that `tracefs` needed to be mounted manually on `/sys/kernel/tracing` and that WSL2 isolates user-space PIDs in a separate namespace from the kernel.
+* **CLI timing & Plotting boilerplate :** After planning the `-i`, `-o`, and `-d` flags in `observer/main.c` and writing the `getopt()` loop, we double-checked the `struct timespec` setup for `nanosleep()` and `clock_gettime(CLOCK_MONOTONIC, ...)` so sub-second intervals worked properly. For `plot_results.py`, we chose the metrics to compare and used the LLM to speed up the `matplotlib` loop and resolve a local `numpy` version conflict.
+* **Bonus tasks & tool comparison :** Helped us compare the bonus tasks by difficulty. We initially looked at the per-syscall breakdown, found it unnecessarily complex, and focused on the CLI options, automated result plotting, and comparing counts against `strace`, `perf`, and `bpftrace` (using a `getppid` loop test; when `perf` reported `0` events on native Ubuntu, it misdiagnosed it as a WSL2 issue, so we documented the failed attempt and left `perf` out).
+
+### Train of thought
+
+1. **Try first, ask second:** We always wrote our own implementation first and used the LLMs to review or sanity-check it rather than generating the solution from scratch.
+2. **Ask "why":** Whenever we ran into an eBPF constraint (verifier rules, map sizing, thread keys), we asked for the underlying kernel reason instead of blindly copying snippets.
+3. **Don't trust blindly:** Both LLMs made wrong assumptions during debugging, so we tested every suggestion on our own machines and kept only what we could verify.
